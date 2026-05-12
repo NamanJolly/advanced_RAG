@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Knowledge Intelligence System</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="bg-shape bg-shape-left" aria-hidden="true"></div>
+    <div class="bg-shape bg-shape-right" aria-hidden="true"></div>
+    <div class="noise-overlay" aria-hidden="true"></div>
+
+    <main class="container">
+        <section class="hero reveal">
+            <div class="hero-head">
+                <p class="eyebrow">Advanced Retrieval Workspace</p>
+                <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle theme" aria-pressed="false">
+                    <span id="theme-toggle-icon" class="theme-toggle-icon" aria-hidden="true">Sun</span>
+                    <span id="theme-toggle-label">Light Theme</span>
+                </button>
+            </div>
+            <h1>Knowledge Intelligence System</h1>
+            <p class="hero-subtitle">
+                Transform raw documents into precise answers with a workflow built for high-signal research.
+            </p>
+        </section>
+
+        <section class="panel-grid">
+            <article class="panel upload-section reveal">
+                <div class="panel-title-wrap">
+                    <h2>Upload Documents</h2>
+                    <span class="chip">Source Layer</span>
+                </div>
+                <form id="upload-form" class="upload-form">
+                    <label for="file-input" class="file-input-label">
+                        <span class="file-input-title">Drop files here or click to browse</span>
+                        <span class="file-input-meta">PDF, TXT, DOCX and more</span>
+                    </label>
+                    <input type="file" id="file-input" multiple>
+                    <button type="submit" class="btn btn-accent">Upload Files</button>
+                    <div id="upload-progress" class="progress" aria-hidden="true">
+                        <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
+                        <p class="progress-text">Preparing upload...</p>
+                    </div>
+                </form>
+            </article>
+
+            <article class="panel query-section reveal">
+                <div class="panel-title-wrap">
+                    <h2>Ask Questions</h2>
+                    <span class="chip">Inference Layer</span>
+                </div>
+                <label for="question-input" class="sr-only">Question</label>
+                <textarea id="question-input" placeholder="Ask anything about your uploaded knowledge base..."></textarea>
+                <button id="submit-question" class="btn btn-primary">Generate Answer</button>
+                <div id="query-progress" class="progress" aria-hidden="true">
+                    <div class="progress-bar-wrap"><div class="progress-bar"></div></div>
+                    <p class="progress-text">Initializing retrieval...</p>
+                </div>
+            </article>
+        </section>
+
+        <section class="panel response-section reveal">
+            <div class="panel-title-wrap">
+                <h2>Response</h2>
+                <span class="chip">Result Layer</span>
+            </div>
+            <p id="response-status" class="response-status" aria-live="polite"></p>
+            <div id="response-content">Your answer will appear here...</div>
+        </section>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <script>
+        const toast = document.getElementById('toast');
+        const fileInput = document.getElementById('file-input');
+        const fileLabel = document.querySelector('.file-input-label');
+        const responseContent = document.getElementById('response-content');
+        const responseStatus = document.getElementById('response-status');
+        const uploadButton = document.querySelector('#upload-form button[type="submit"]');
+        const queryButton = document.getElementById('submit-question');
+        const questionInput = document.getElementById('question-input');
+        const uploadProgress = document.getElementById('upload-progress');
+        const queryProgress = document.getElementById('query-progress');
+        const themeToggle = document.getElementById('theme-toggle');
+        const themeToggleLabel = document.getElementById('theme-toggle-label');
+        const themeToggleIcon = document.getElementById('theme-toggle-icon');
+        let toastTimeoutId;
+
+        const progressTimers = {
+            upload: null,
+            query: null
+        };
+
+        const setTheme = (theme) => {
+            document.documentElement.setAttribute('data-theme', theme);
+            const lightMode = theme === 'light';
+            themeToggle.setAttribute('aria-pressed', String(lightMode));
+            themeToggleLabel.textContent = lightMode ? 'Dark Theme' : 'Light Theme';
+            themeToggleIcon.textContent = lightMode ? 'Moon' : 'Sun';
+            localStorage.setItem('kis-theme', theme);
+        };
+
+        const initTheme = () => {
+            const storedTheme = localStorage.getItem('kis-theme');
+            if (storedTheme === 'light' || storedTheme === 'dark') {
+                setTheme(storedTheme);
+                return;
+            }
+            const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+            setTheme(prefersLight ? 'light' : 'dark');
+        };
+
+        themeToggle.addEventListener('click', () => {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+            setTheme(currentTheme === 'dark' ? 'light' : 'dark');
+        });
+
+        initTheme();
+
+        const showToast = (message, isError = false) => {
+            toast.textContent = message;
+            toast.classList.remove('error', 'show');
+            if (isError) {
+                toast.classList.add('error');
+            }
+            clearTimeout(toastTimeoutId);
+            requestAnimationFrame(() => toast.classList.add('show'));
+            toastTimeoutId = setTimeout(() => toast.classList.remove('show'), 2600);
+        };
+
+        const setButtonLoading = (button, loading, loadingLabel) => {
+            if (loading) {
+                if (!button.dataset.baseLabel) {
+                    button.dataset.baseLabel = button.textContent;
+                }
+                button.textContent = loadingLabel;
+                button.classList.add('is-loading');
+                button.disabled = true;
+                return;
+            }
+
+            button.textContent = button.dataset.baseLabel || button.textContent;
+            button.classList.remove('is-loading');
+            button.disabled = false;
+        };
+
+        const startProgress = (key, progressNode, startLabel) => {
+            const fill = progressNode.querySelector('.progress-bar');
+            const text = progressNode.querySelector('.progress-text');
+            let value = 8;
+
+            progressNode.classList.add('is-visible');
+            fill.style.width = `${value}%`;
+            text.textContent = startLabel;
+
+            clearInterval(progressTimers[key]);
+            progressTimers[key] = setInterval(() => {
+                value = Math.min(94, value + Math.random() * 11);
+                fill.style.width = `${value}%`;
+            }, 260);
+        };
+
+        const stopProgress = (key, progressNode, finalLabel) => {
+            const fill = progressNode.querySelector('.progress-bar');
+            const text = progressNode.querySelector('.progress-text');
+
+            clearInterval(progressTimers[key]);
+            fill.style.width = '100%';
+            text.textContent = finalLabel;
+            setTimeout(() => {
+                progressNode.classList.remove('is-visible');
+                fill.style.width = '0%';
+            }, 380);
+        };
+
+        fileInput.addEventListener('change', () => {
+            const count = fileInput.files.length;
+            const title = fileLabel.querySelector('.file-input-title');
+            const meta = fileLabel.querySelector('.file-input-meta');
+
+            if (!count) {
+                title.textContent = 'Drop files here or click to browse';
+                meta.textContent = 'PDF, TXT, DOCX and more';
+                return;
+            }
+
+            title.textContent = count === 1 ? fileInput.files[0].name : `${count} files selected`;
+            meta.textContent = 'Ready to upload';
+        });
+
+        document.getElementById('upload-form').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const formData = new FormData();
+            const files = fileInput.files;
+
+            if (!files.length) {
+                showToast('Select at least one file to upload.', true);
+                return;
+            }
+
+            for (const file of files) {
+                formData.append('file', file);
+            }
+
+            try {
+                setButtonLoading(uploadButton, true, 'Uploading');
+                startProgress('upload', uploadProgress, 'Uploading documents...');
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+                const result = await response.json();
+                showToast(result.message || result.error || 'Upload finished.', !result.message);
+            } catch (error) {
+                console.error('Error:', error);
+                showToast('Error uploading files.', true);
+            } finally {
+                stopProgress('upload', uploadProgress, 'Upload complete');
+                setButtonLoading(uploadButton, false);
+            }
+        });
+
+        document.getElementById('submit-question').addEventListener('click', async () => {
+            const question = questionInput.value;
+
+            if (!question.trim()) {
+                showToast('Type a question before submitting.', true);
+                return;
+            }
+
+            try {
+                responseStatus.textContent = 'Analyzing context and generating answer...';
+                responseContent.textContent = 'Working on it...';
+                setButtonLoading(queryButton, true, 'Generating');
+                questionInput.disabled = true;
+                startProgress('query', queryProgress, 'Searching embeddings...');
+                const response = await fetch('/query', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ question })
+                });
+                const result = await response.json();
+                responseContent.textContent = result.response || result.error || 'No response returned.';
+                if (result.error) {
+                    showToast(result.error, true);
+                }
+            } catch (error) {
+                console.error('Error:', error);
+                showToast('Error getting response.', true);
+            } finally {
+                stopProgress('query', queryProgress, 'Answer ready');
+                setButtonLoading(queryButton, false);
+                questionInput.disabled = false;
+                responseStatus.textContent = '';
+            }
+        });
+    </script>
+</body>
+</html>
